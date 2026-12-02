@@ -3,6 +3,7 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #include <Adafruit_seesaw.h>
+#include <ArduinoJson.h>
 
 enum State {
   ATTENTE,
@@ -140,6 +141,37 @@ void loop() {
   sensorsTask(currentTime);
   stateManager(currentTime);
   encodersTask();
+  telemetryTask(currentTime);
+}
+
+void telemetryTask(unsigned long ct) {
+  static unsigned long lastTime = 0;
+  const int rate = 1000;
+
+  if (ct - lastTime < rate) {
+    return;
+  }
+
+  lastTime = ct;
+
+  StaticJsonDocument<256> doc;
+
+  doc["ts"] = ts;
+  doc["gz"] = zAngle;
+  doc["etat"] = etat;
+
+  JsonObject pwm = doc.createNestedObject("pwm");
+  pwm["l"] = encoderLeft.getCurPwm();
+  pwm["r"] = encoderRight.getCurPwm();
+
+  JsonArray sensorsArr = doc.createNestedArray("capt");
+  for (int i = 0; i < 5; i++) {
+    captArr.add(sensors[i].normalizedValue);
+  }
+
+  // Envoi au port série
+  serializeJson(doc, Serial);
+  Serial.println();
 }
 
 void parseData(String& receivedData){
@@ -450,10 +482,10 @@ void stateManager(unsigned long ct){
       attentifState();
       break;
     case VERIFICATION:
-      verificationState();
+      verificationState(ct);
       break;
     case STATIONNEMENT:
-      stationnementState();
+      stationnementState(ct);
       break;
     case MANUEL:
       manuelState();
@@ -495,7 +527,7 @@ void calibrationState(unsigned long ct){
   static bool firstTime = true;
 
   if (firstTime){
-    speed = 60;
+    speed = 55;
     Serial.print("État: ");
     Serial.println(currentState);
     turn(ct, completeTurn, true);
@@ -589,7 +621,7 @@ void suiviDeLigneState(){
   int distanceThreshold = 50;
 
   if (firstTime){
-    speed = 50;
+    speed = 55;
     Serial.print("État: ");
     Serial.println(currentState);
     firstTime = false;
@@ -617,7 +649,7 @@ void approcheDuColisState(){}
 void demiTourState(unsigned long ct){
   static bool firstTime = true;
   if (firstTime){
-    speed = 60;
+    speed = 55;
     Serial.print("État: ");
     Serial.println(currentState);
     firstTime = false;
@@ -655,7 +687,7 @@ void attentifState(){
     Serial.print("État: ");
     Serial.println(currentState);
     firstTime = false;
-    speed = 50;
+    speed = 65;
   }
 
   followLine();
@@ -664,7 +696,7 @@ void attentifState(){
   if (transition){
     firstTime = true;
     stopMotors();
-    currentState = DEMI_TOUR;
+    currentState = VERIFICATION;
   }
 
   bool transitionStop = requestedState == ATTENTE;
@@ -674,8 +706,59 @@ void attentifState(){
   }
 }
 
-void verificationState(){}
-void stationnementState(){}
+void verificationState(unsigned long ct){
+  static int direction = 1;
+
+  static int obstacleCount = 0;
+  static bool firstTime = true;
+  static int angle = TURN_90 * direction;
+
+  if (firstTime){
+    Serial.print("État: ");
+    Serial.println(currentState);
+    turn(ct, angle, true);
+    firstTime = false;
+  }
+
+  bool turnDone = turn(ct, angle);
+  if (turnDone){
+    if (distance <= 30){
+      obstacleCount++;
+      firstTime = true;
+      angle = TURN_180 * -direction;
+    }else{
+      obstacleCount = 0;
+      firstTime = true;
+      angle = TURN_90 * direction;
+      currentState = SUIVI_DE_LIGNE;
+    }
+  }
+
+  bool transitionStationnement = obstacleCount == 2;
+  if (transitionStationnement){
+    obstacleCount = 0;
+    firstTime = true;
+    currentState = STATIONNEMENT;
+  }
+}
+void stationnementState(unsigned long ct){
+  static bool firstTime = true;
+  int direction = 1;
+  int angle = TURN_90 * direction;
+  if (firstTime){
+    firstTime = false;
+    Serial.print("État: ");
+    Serial.println(currentState);
+    turn(ct, angle, true);
+  }
+
+  bool transition = turn(ct, angle);
+  if (transition){
+    stopMotors();
+    firstTime = true;
+    currentState = TERMINE;
+  }
+}
 
 void manuelState(){
   static bool firstTime = true;
