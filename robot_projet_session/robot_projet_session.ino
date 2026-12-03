@@ -18,13 +18,19 @@ enum State {
   VERIFICATION,
   STATIONNEMENT,
   MANUEL,
-  TERMINE
+  TERMINE,
+  SEARCH_LINE_BACKWARD,
+  GO_PARKING
 };
 
 State currentState = ATTENTE;
 State requestedState = ATTENTE;
 
 unsigned long currentTime = 0;
+unsigned long chrono = 0;
+unsigned long startTime = 0;
+bool missionStarted = false;
+bool missionEnded = false;
 
 const int PULSE = 9;
 const double RATIO = 39.267;
@@ -141,10 +147,23 @@ void loop() {
   sensorsTask(currentTime);
   stateManager(currentTime);
   encodersTask();
-  telemetryTask(currentTime);
+  sendPeriodicTelemetry(currentTime);
+  chronoTask(currentTime);
 }
 
-void telemetryTask(unsigned long ct) {
+void chronoTask(unsigned long ct){
+  if (missionStarted){
+    startTime = ct;
+    missionStarted = false;
+    return;
+  }
+
+  if (!missionEnded){
+    chrono = ct - startTime;
+  }
+}
+
+void sendPeriodicTelemetry(unsigned long ct) {
   static unsigned long lastTime = 0;
   const int rate = 1000;
 
@@ -156,20 +175,31 @@ void telemetryTask(unsigned long ct) {
 
   StaticJsonDocument<256> doc;
 
-  doc["ts"] = ts;
+  doc["ts"] = ct;
+  doc["chrono"] = chrono;
   doc["gz"] = zAngle;
-  doc["etat"] = etat;
 
+  
   JsonObject pwm = doc.createNestedObject("pwm");
   pwm["l"] = encoderLeft.getCurPwm();
   pwm["r"] = encoderRight.getCurPwm();
 
   JsonArray sensorsArr = doc.createNestedArray("capt");
   for (int i = 0; i < 5; i++) {
-    captArr.add(sensors[i].normalizedValue);
+    sensorsArr.add(sensors[i].normalizedValue);
   }
 
-  // Envoi au port série
+  serializeJson(doc, Serial);
+  Serial.println();
+}
+
+void sendStateTelemetry(unsigned long ct){
+  StaticJsonDocument<256> doc;
+
+  doc["ts"] = ct;
+  doc["chrono"] = chrono;
+  doc["etat"] = currentState;
+
   serializeJson(doc, Serial);
   Serial.println();
 }
@@ -211,10 +241,13 @@ void handleCommand(const String& cmd) {
       requestedState = CALIBRATION;
     }
     else if (cmd == "GO"){
+      missionEnded = false;
+      missionStarted = true;
       Serial.println("j'ai exécuté GO");
       requestedState = SUIVI_DE_LIGNE;
     }
     else if (cmd == "STOP"){
+      missionEnded = true;
       Serial.println("j'ai exécuté STOP");
       requestedState = ATTENTE;
     }
@@ -312,8 +345,34 @@ void setSpeed(int value){
   speed = value;
 }
 
+void goStraight(int direction, bool firstRun = false){
+  static double zAngleGoal = 0.0;
+
+  static double previousError = 0.0;
+
+  const double kp = 4.0;
+  const double kd = 1.0;
+
+  if (firstRun) {
+    firstRun = false;
+
+    zAngleGoal = zAngle;
+
+    return;
+  }
+
+  double error = zAngle - zAngleGoal;
+
+  double output = kp * error + kd * (error - previousError);
+
+  previousError = error;
+
+  encoderLeft.setTarPWM((speed * direction) - output);
+  encoderRight.setTarPWM((speed * -(direction)) - output);
+}
+
 void forward(){
-  Serial.println("j'ai exécuté W");
+  Serial.println("j'ai exécuté W"); 
 }
 
 void left(){
@@ -455,25 +514,25 @@ bool turn(unsigned long ct, float goal, bool init = false) {
 void stateManager(unsigned long ct){
   switch (currentState){
     case ATTENTE:
-      attenteState();
+      attenteState(ct);
       break;
     case CALIBRATION:
       calibrationState(ct);
       break;
     case DEMARRAGE:
-      demarrageState();
+      demarrageState(ct);
       break;
     case RECHERCHE_DE_LIGNE:
-      rechercheDeLigneState();
+      rechercheDeLigneState(ct);
       break;
     case SUIVI_DE_LIGNE:
-      suiviDeLigneState();
+      suiviDeLigneState(ct);
       break;
     case VIRAGE:
-      virageState();
+      virageState(ct);
       break;
     case APPROCHE_DU_COLIS:
-      approcheDuColisState();
+      approcheDuColisState(ct);
       break;
     case DEMI_TOUR:
       demiTourState(ct);
@@ -488,20 +547,27 @@ void stateManager(unsigned long ct){
       stationnementState(ct);
       break;
     case MANUEL:
-      manuelState();
+      manuelState(ct);
       break;
     case TERMINE:
       termineState();
       break;
+    case SEARCH_LINE_BACKWARD:
+      searchLineBackwardState(ct);
+      break;
+    case GO_PARKING:
+      goParkingState();
+      break;
   }
 }
 
-void attenteState(){
+void attenteState(unsigned long ct){
   static bool firstTime = true;
   if (firstTime){
     Serial.print("État: ");
     Serial.println(currentState);
     firstTime = false;
+    sendStateTelemetry(ct);
   }
 
   bool transition = requestedState != currentState;
@@ -532,6 +598,7 @@ void calibrationState(unsigned long ct){
     Serial.println(currentState);
     turn(ct, completeTurn, true);
     firstTime = false;
+    sendStateTelemetry(ct);
   }
 
   calibrate();
@@ -544,11 +611,11 @@ void calibrationState(unsigned long ct){
   }
 }
 
-void demarrageState(){
+void demarrageState(unsigned long ct){
 
 }
 
-void rechercheDeLigneState(){
+void rechercheDeLigneState(unsigned long ct){
 
 }
 
@@ -616,23 +683,59 @@ void followLine(){
   setAdjustment(adjustment);
 }
 
-void suiviDeLigneState(){ 
+bool isLineLost(){
+  for (int i = 0; i < NB_IR; i++){
+    int seuil = (sensors[i].minVal + sensors[i].maxVal) / 2;
+    if (sensors[i].value < seuil){
+      return false;
+    }
+  }
+  return true;
+}
+
+
+void suiviDeLigneState(unsigned long ct){ 
   static bool firstTime = true;
   int distanceThreshold = 50;
-
+  static unsigned long lineLostTime = 0;
+  static bool lineLostTimerStarted = false;
+  int rate = 2000;
+  
   if (firstTime){
     speed = 55;
     Serial.print("État: ");
     Serial.println(currentState);
     firstTime = false;
+    sendStateTelemetry(ct);
+  }
+
+  bool transitionLost = isLineLost();
+
+  if (transitionLost){
+    if (!lineLostTimerStarted){
+      lineLostTime = ct;
+      lineLostTimerStarted = true;
+    }
+
+    if (ct - lineLostTime >= rate){
+      currentState = SEARCH_LINE_BACKWARD;
+      lineLostTimerStarted = false;
+      firstTime = true;
+      stopMotors();
+      return;
+    }
+  } 
+  else {
+    lineLostTimerStarted = false;
   }
 
   followLine();
 
-  bool transitionAttentif = distance <= distanceThreshold;
-  if (transitionAttentif){
+  bool transitionVerif = isEndOfLine();
+  if (transitionVerif){
     firstTime = true;
-    currentState = ATTENTIF;
+    stopMotors();
+    currentState = VERIFICATION;
   }
 
   bool transitionStop = requestedState == ATTENTE;
@@ -643,8 +746,8 @@ void suiviDeLigneState(){
   }
 }
 
-void virageState(){}
-void approcheDuColisState(){}
+void virageState(unsigned long ct){}
+void approcheDuColisState(unsigned long ct){}
 
 void demiTourState(unsigned long ct){
   static bool firstTime = true;
@@ -654,6 +757,7 @@ void demiTourState(unsigned long ct){
     Serial.println(currentState);
     firstTime = false;
     turn(ct, TURN_180, true);
+    sendStateTelemetry(ct);
   }
 
 
@@ -681,30 +785,7 @@ bool isEndOfLine(){
   return true;
 }
 
-void attentifState(){
-  static bool firstTime = true;
-  if (firstTime){
-    Serial.print("État: ");
-    Serial.println(currentState);
-    firstTime = false;
-    speed = 65;
-  }
-
-  followLine();
-
-  bool transition = isEndOfLine();
-  if (transition){
-    firstTime = true;
-    stopMotors();
-    currentState = VERIFICATION;
-  }
-
-  bool transitionStop = requestedState == ATTENTE;
-  if (transitionStop){
-    stopMotors();
-    currentState = requestedState;
-  }
-}
+void attentifState(){}
 
 void verificationState(unsigned long ct){
   static int direction = 1;
@@ -718,6 +799,7 @@ void verificationState(unsigned long ct){
     Serial.println(currentState);
     turn(ct, angle, true);
     firstTime = false;
+    sendStateTelemetry(ct);
   }
 
   bool turnDone = turn(ct, angle);
@@ -750,22 +832,24 @@ void stationnementState(unsigned long ct){
     Serial.print("État: ");
     Serial.println(currentState);
     turn(ct, angle, true);
+    sendStateTelemetry(ct);
   }
 
   bool transition = turn(ct, angle);
   if (transition){
     stopMotors();
     firstTime = true;
-    currentState = TERMINE;
+    currentState = GO_PARKING;
   }
 }
 
-void manuelState(){
+void manuelState(unsigned long ct){
   static bool firstTime = true;
   if (firstTime){
     Serial.print("État: ");
     Serial.println(currentState);
     firstTime = false;
+    sendStateTelemetry(ct);
   }
 
   bool transitionStop = requestedState == ATTENTE;
@@ -775,7 +859,50 @@ void manuelState(){
   } 
 }
 
-void termineState(){}
+void termineState(){
+
+}
+
+void searchLineBackwardState(unsigned long ct){
+  static bool firstTime = true;
+
+  if (firstTime){
+    firstTime = false;
+    Serial.print("État: ");
+    Serial.println(currentState);
+    speed = 55;
+  }
+  
+  encoderLeft.setTarPWM(-speed);
+  encoderRight.setTarPWM(speed);
+  
+  for (int i = 0; i < NB_IR; i++){
+    int seuil = (sensors[i].minVal + sensors[i].maxVal) / 2;
+    if (sensors[i].value < seuil){
+      firstTime = true;
+      currentState = SUIVI_DE_LIGNE;
+      return;
+    }
+  }
+}
+
+void goParkingState(){
+  int threshold = 10;
+  int direction = 1;
+  static bool firstTime = true;
+  if (firstTime){
+    firstTime = false;
+    goStraight(direction, true);
+  }
+
+  goStraight(direction);
+
+  if (distance <= threshold){
+    stopMotors();
+    firstTime = true;
+    currentState = TERMINE;
+  }
+}
 
 
 
