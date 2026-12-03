@@ -241,10 +241,8 @@ void handleCommand(const String& cmd) {
       requestedState = CALIBRATION;
     }
     else if (cmd == "GO"){
-      missionInProgress = true;
-      missionStarted = true;
       Serial.println("j'ai exécuté GO");
-      requestedState = SUIVI_DE_LIGNE;
+      requestedState = DEMARRAGE;
     }
     else if (cmd == "STOP"){
       missionInProgress = false;
@@ -611,8 +609,81 @@ void calibrationState(unsigned long ct){
   }
 }
 
-void demarrageState(unsigned long ct){
+void ledLoopTask(){
+  static float j;
+  static float f;
+  static float k;
 
+  for (uint8_t t = 0; t < LEDNUM; t++ )
+  {
+    uint8_t red = 8 * (1 + sin(t / 2.0 + j / 4.0) );
+    uint8_t green = 8 * (1 + sin(t / 1.0 + f / 9.0 + 2.1) );
+    uint8_t blue = 8 * (1 + sin(t / 3.0 + k / 14.0 + 4.2) );
+    led.setColorAt( t, red, green, blue );
+  }
+  led.show();
+
+  j += random(1, 6) / 6.0;
+  f += random(1, 6) / 6.0;
+  k += random(1, 6) / 6.0;
+}
+
+void demarrageState(unsigned long ct){
+  static bool firstTime = true;
+  static int steps = 0;
+  static unsigned long lt = 0;
+  static int rate = 3000;
+
+  if (firstTime){
+    firstTime = false;
+    sendStateTelemetry(ct);
+    lt = ct;
+  }
+
+  switch (steps){
+    case 0:
+      if (ct - lt < rate){
+        ledLoopTask();
+      }else{
+        Serial.println("3");
+        rate = 1000;
+        lt = ct;
+        steps = 1;
+      }
+      break;
+    case 1:
+      if (ct - lt < rate){
+        led.setColor(200,0,0);
+      }else{
+        Serial.println("2");
+        lt = ct;
+        steps = 2;
+      }
+      break;
+    case 2:
+      if (ct - lt < rate){
+        led.setColor(100,100,0);
+      }else{
+        Serial.println("1");
+        lt = ct;
+        steps = 3;
+      }
+      break;
+    case 3:
+      if (ct - lt < rate){
+        led.setColor(0,200,0);
+      }else{
+        Serial.println("GO");
+        lt = ct;
+        steps = 0;
+        missionInProgress = true;
+        missionStarted = true;
+        shutAllLeds();
+        currentState = RECHERCHE_DE_LIGNE;
+      }
+      break;
+  }
+  led.show();
 }
 
 void rechercheDeLigneState(unsigned long ct){
