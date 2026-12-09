@@ -31,6 +31,7 @@ unsigned long chrono = 0;
 unsigned long startTime = 0;
 bool missionStarted = false;
 bool missionInProgress = false;
+bool hasPackage = false;
 
 const int PULSE = 9;
 const double RATIO = 39.267;
@@ -679,6 +680,7 @@ void demarrageState(unsigned long ct){
         missionInProgress = true;
         missionStarted = true;
         shutAllLeds();
+        firstTime = true;
         currentState = RECHERCHE_DE_LIGNE;
       }
       break;
@@ -687,6 +689,24 @@ void demarrageState(unsigned long ct){
 }
 
 void rechercheDeLigneState(unsigned long ct){
+  static bool firstTime = true;
+  int dir = 1;
+  if (firstTime){
+    firstTime = false;
+    goStraight(dir, true);
+  }
+
+  goStraight(dir);
+  
+  for (int i = 0; i < NB_IR; i++){
+    int seuil = (sensors[i].minVal + sensors[i].maxVal) / 2;
+    if (sensors[i].value < seuil){
+      stopMotors();
+      firstTime = true;
+      currentState = hasPackage ? SUIVI_DE_LIGNE : VIRAGE;
+      return;
+    }
+  }
 
 }
 
@@ -767,10 +787,10 @@ bool isLineLost(){
 
 void suiviDeLigneState(unsigned long ct){ 
   static bool firstTime = true;
-  int distanceThreshold = 25;
+  int distanceThreshold = hasPackage ? 20 : 50;
   static unsigned long lineLostTime = 0;
   static bool lineLostTimerStarted = false;
-  int rate = 2000;
+  int rate = 3000;
   
   if (firstTime){
     speed = 55;
@@ -806,7 +826,7 @@ void suiviDeLigneState(unsigned long ct){
   if (transitionVerif){
     firstTime = true;
     stopMotors();
-    currentState = VERIFICATION;
+    currentState = hasPackage ?  VERIFICATION : APPROCHE_DU_COLIS;
   }
 
   bool transitionStop = requestedState == ATTENTE;
@@ -817,8 +837,77 @@ void suiviDeLigneState(unsigned long ct){
   }
 }
 
-void virageState(unsigned long ct){}
-void approcheDuColisState(unsigned long ct){}
+void virageState(unsigned long ct){
+  int toGo = 10;
+  double distance = distance = toGo / CIRC_WHEEL * TICK_TOUR;
+  int angle = 90;
+  int direction = -1;
+  static bool firstTime = true;
+
+  if (firstTime){
+    encoderLeft.move(distance);
+    encoderRight.move(-distance);
+    Serial.print("État: ");
+    Serial.println(currentState);
+    firstTime = false;
+    sendStateTelemetry(ct);
+  }  
+
+  angle = angle * direction;
+
+  if (encoderLeft.isTarPosReached() && encoderRight.isTarPosReached()){
+    static bool ftTurn = true;
+    if (ftTurn){
+      turn(ct, angle, true);
+      ftTurn = false;
+    }
+
+    bool transition = turn(ct, angle);
+    if (transition){
+      stopMotors();
+      ftTurn = true;
+      firstTime = true;
+      currentState = SUIVI_DE_LIGNE;
+    }
+  }
+}
+
+void turnOnLedsToIndex(int start, int end, int red, int green, int blue){
+  if (start > end){
+    int temp = start;
+    start = end;
+    end = temp;
+  }
+
+  for (int i = start; i < end; i++){
+    led.setColorAt(i, red, green, blue);
+  }
+  led.show();
+}
+
+void approcheDuColisState(unsigned long ct){
+  static bool firstTime = true;
+  int distanceThreshold = 20;
+  int dir = 1;
+  if (firstTime){
+    Serial.print("État: ");
+    Serial.println(currentState);
+    firstTime = false;
+    sendStateTelemetry(ct);
+    goStraight(dir, true);
+  }
+
+  goStraight(dir);
+
+  bool transition = distance <= distanceThreshold;
+  if (transition){
+    hasPackage = true;
+    firstTime = true;
+    stopMotors();
+    currentState = DEMI_TOUR;
+    turnOnLedsToIndex(12, 6, 255, 165, 0);
+  }
+}
 
 void demiTourState(unsigned long ct){
   static bool firstTime = true;
@@ -835,7 +924,7 @@ void demiTourState(unsigned long ct){
   bool transition = turn(ct, TURN_180);
   if (transition){
     firstTime = true;
-    currentState = SUIVI_DE_LIGNE;
+    currentState = RECHERCHE_DE_LIGNE;
   }
 
   bool transitionStop = requestedState == ATTENTE;
@@ -944,23 +1033,16 @@ void searchLineBackwardState(unsigned long ct){
     turn(ct, 360, true);
   }
 
-  if (ct < stopBackwardTime){
-    encoderLeft.setTarPWM(-60);
-    encoderRight.setTarPWM(60);
-  }else{
-    bool turnDone = turn(ct, 360);
-    if (turnDone){
-      firstTime = true;
-      return;
-    }
+  
+  encoderLeft.setTarPWM(-60);
+  encoderRight.setTarPWM(60);
 
-    for (int i = 0; i < NB_IR; i++){
-      int seuil = (sensors[i].minVal + sensors[i].maxVal) / 2;
-      if (sensors[i].value < seuil){
-        firstTime = true;
-        currentState = SUIVI_DE_LIGNE;
-        return;
-      }
+  for (int i = 0; i < NB_IR; i++){
+    int seuil = (sensors[i].minVal + sensors[i].maxVal) / 2;
+    if (sensors[i].value < seuil){
+      firstTime = true;
+      currentState = SUIVI_DE_LIGNE;
+      return;
     }
   }
 }
