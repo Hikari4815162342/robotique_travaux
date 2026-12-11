@@ -55,7 +55,7 @@ const double CIRC_WHEEL = PI * DIAMETER;
 
 const int TURN_90 = 90;
 const int TURN_180 = 180;
-int speed = 60;
+int speed = 85;
 const int MIN_PWM = 35;
 const int MAX_PWM = 255;
 
@@ -83,7 +83,7 @@ struct Sensor{
 Sensor sensors[NB_IR];
 
 const int MAX_PARAMS = 10;
-	
+
 #define BUZZER_PIN 45
 bool buzzerToggle = false;
 
@@ -132,7 +132,7 @@ void shutAllLeds() {
   led.show();
 }
 
-void serialEvent() { 
+void serialEvent() {
   static String receivedData = "";
 
   if (!Serial.available()) return;
@@ -201,7 +201,7 @@ void sendPeriodicTelemetry(unsigned long ct) {
   doc["chrono"] = chrono;
   doc["gz"] = zAngle;
 
-  
+
   JsonObject pwm = doc.createNestedObject("pwm");
   pwm["l"] = encoderLeft.getCurPwm();
   pwm["r"] = encoderRight.getCurPwm();
@@ -308,9 +308,9 @@ void handleCommand(const String& cmd) {
       String params[MAX_PARAMS];
       int begin = 2;
       int comma = 0;
-      
+
       int countParams = 0;
-    
+
       while (comma != -1) {
           comma = cmd.indexOf(',', begin);
           params[countParams] = cmd.substring(begin, comma);
@@ -481,7 +481,7 @@ bool turn(unsigned long ct, float goal, bool init = false) {
   float stop = 2.0;
 
   const double kp = 2.0;
-  const double ki = 0.5;
+  const double ki = 0.3;
   const double kd = 5.0;
 
   if (init) {
@@ -494,14 +494,14 @@ bool turn(unsigned long ct, float goal, bool init = false) {
   }
 
   if (ct - lastTime < rate) return false;
-  
+
   lastTime = ct;
 
   double error = zAngleGoal - zAngle;
   if (fabs(error) <= stop) {
     stopMotors();
     return true;
-  } 
+  }
 
   errorSum += error;
 
@@ -510,10 +510,10 @@ bool turn(unsigned long ct, float goal, bool init = false) {
   previousError = error;
 
   int pivotSpeed = limitSpeed(output, speed);
-  
+
   encoderLeft.setTarPWM(pivotSpeed);
   encoderRight.setTarPWM(pivotSpeed);
-  
+
   return false;
 }
 
@@ -603,7 +603,6 @@ void calibrationState(unsigned long ct){
   static bool firstTime = true;
 
   if (firstTime){
-    speed = 65;
     Serial.print("État: ");
     Serial.println(currentState);
     turn(ct, completeTurn, true);
@@ -657,7 +656,7 @@ void demarrageState(unsigned long ct){
       if (ct - lt < rate){
         ledLoopTask();
       }else{
-        Serial.println("3");
+        Serial.println("3 -");
         rate = 1000;
         lt = ct;
         steps = 1;
@@ -667,7 +666,7 @@ void demarrageState(unsigned long ct){
       if (ct - lt < rate){
         led.setColor(200,0,0);
       }else{
-        Serial.println("2");
+        Serial.println("2 -");
         lt = ct;
         steps = 2;
       }
@@ -676,7 +675,7 @@ void demarrageState(unsigned long ct){
       if (ct - lt < rate){
         led.setColor(100,100,0);
       }else{
-        Serial.println("1");
+        Serial.println("1 -");
         lt = ct;
         steps = 3;
       }
@@ -704,13 +703,12 @@ void rechercheDeLigneState(unsigned long ct){
   int dir = 1;
   if (firstTime){
     sendStateTelemetry(ct);
-    speed = 80;
     firstTime = false;
     goStraight(dir, true);
   }
 
   goStraight(dir);
-  
+
   for (int i = 0; i < NB_IR; i++){
     int seuil = (sensors[i].minVal + sensors[i].maxVal) / 2;
     if (sensors[i].value < seuil){
@@ -747,9 +745,9 @@ float getLinePosition(){
 }
 
 float computePID(float position, float consigne = 0.0f) {
-    static float kp = 0.35;
-    static float ki = 0.01; 
-    static float kd = 2;  
+    static float kp = 0.4;
+    static float ki = 0.01;
+    static float kd = 2;
 
     static float integral = 0;
     static float derivative = 0;
@@ -798,15 +796,14 @@ bool isLineLost(){
 }
 
 
-void suiviDeLigneState(unsigned long ct){ 
+void suiviDeLigneState(unsigned long ct){
   static bool firstTime = true;
   int distanceThreshold = 50;
   static unsigned long lineLostTime = 0;
   static bool lineLostTimerStarted = false;
   int rate = 2000;
-  
+
   if (firstTime){
-    speed = 55;
     Serial.print("État: ");
     Serial.println(currentState);
     firstTime = false;
@@ -828,7 +825,7 @@ void suiviDeLigneState(unsigned long ct){
       stopMotors();
       return;
     }
-  } 
+  }
   else {
     lineLostTimerStarted = false;
   }
@@ -845,12 +842,9 @@ void suiviDeLigneState(unsigned long ct){
   bool transitionVerif = isEndOfLine();
   if (transitionVerif){
     stopMotors();
-    checkpoint++;
-    turnOnLedAt(checkpoint);
-    sendCheckpointTelemetry(ct);
     currentState = VERIFICATION;
   }
-  
+
   bool transitionStop = requestedState == ATTENTE;
   if (transitionStop){
     stopMotors();
@@ -867,14 +861,13 @@ void virageState(unsigned long ct){
   static bool firstTime = true;
 
   if (firstTime){
-    speed = 65;
     encoderLeft.move(dist);
     encoderRight.move(-dist);
     Serial.print("État: ");
     Serial.println(currentState);
     firstTime = false;
     sendStateTelemetry(ct);
-  }  
+  }
 
   angle = angle * direction;
 
@@ -941,7 +934,6 @@ void approcheDuColisState(unsigned long ct){
 void demiTourState(unsigned long ct){
   static bool firstTime = true;
   if (firstTime){
-    speed = 65;
     Serial.print("État: ");
     Serial.println(currentState);
     firstTime = false;
@@ -978,7 +970,7 @@ void attentifState(){}
 
 void verificationState(unsigned long ct){
   static int direction = 1;
-  int toGo = 5;
+  int toGo = 15;
   double dist = toGo / CIRC_WHEEL * TICK_TOUR;
 
   static int obstacleCount = 0;
@@ -986,7 +978,6 @@ void verificationState(unsigned long ct){
   static int angle = TURN_90 * direction;
   static bool once = true;
   if (firstTime){
-    speed = 65;
     if (once){
       encoderLeft.move(dist);
       encoderRight.move(-dist);
@@ -1007,6 +998,9 @@ void verificationState(unsigned long ct){
         firstTime = true;
         angle = TURN_180 * -direction;
       }else{
+        checkpoint++;
+        turnOnLedAt(checkpoint);
+        sendCheckpointTelemetry(ct);
         obstacleCount = 0;
         once = true;
         firstTime = true;
@@ -1041,23 +1035,6 @@ void stationnementState(unsigned long ct){
 
   bool transition = turn(ct, angle);
   if (transition){
-    firstTime = true;
-    currentState = PARK;
-  }
-}
-
-void parkState(unsigned long ct){
-  static bool firstTime = true;
-  int toGo = 25;
-  double dist = toGo / CIRC_WHEEL * TICK_TOUR;
-  if (firstTime){
-    firstTime = false;
-    encoderLeft.move(dist);
-    encoderRight.move(-dist);
-  }
-
-  bool transition = encoderLeft.isTarPosReached() && encoderRight.isTarPosReached();
-  if (transition){
     hasPackage = false;
     turnOnLedsToIndex(12, 7, 0, 100 , 0);
     checkpoint++;
@@ -1066,6 +1043,24 @@ void parkState(unsigned long ct){
     firstTime = true;
     currentState = MANUEL;
   }
+}
+
+void parkState(unsigned long ct){
+  // static bool firstTime = true;
+  // int toGo = 25;
+  // double dist = toGo / CIRC_WHEEL * TICK_TOUR;
+  // if (firstTime){
+  //   firstTime = false;
+  //   encoderLeft.move(dist);
+  //   encoderRight.move(-dist);
+  // }
+
+  // bool transition = encoderLeft.isTarPosReached() && encoderRight.isTarPosReached();
+  // if (transition){
+
+  //   firstTime = true;
+  //   currentState = MANUEL;
+  // }
 }
 
 void manualStateManager(){
@@ -1092,7 +1087,6 @@ void forward(){
   static bool firstTime = true;
   int dir = 1;
   if (firstTime){
-    speed = 100;
     firstTime = false;
     goStraight(dir, true);
   }
@@ -1107,21 +1101,15 @@ void forward(){
 }
 
 void left(){
-  static bool firstTime = true;
   int dir = -1;
-  if (firstTime){
-    speed = 65;
-    firstTime = false;
-  }
 
   encoderLeft.setTarPWM(speed * dir);
   encoderLeft.setTarPWM(speed * dir);
 
-  
+
   bool transition = requestedManState != curManState;
   if (transition){
     curManState = requestedManState;
-    firstTime = true;
   }
 }
 
@@ -1129,7 +1117,6 @@ void backward(){
   static bool firstTime = true;
   int dir = -1;
   if (firstTime){
-    speed = 100;
     firstTime = false;
     goStraight(dir, true);
   }
@@ -1144,21 +1131,15 @@ void backward(){
 }
 
 void right(){
-  static bool firstTime = true;
   int dir = 1;
-  if (firstTime){
-    speed = 65;
-    firstTime = false;
-  }
 
   encoderLeft.setTarPWM(speed * dir);
   encoderLeft.setTarPWM(speed * dir);
 
-  
+
   bool transition = requestedManState != curManState;
   if (transition){
     curManState = requestedManState;
-    firstTime = true;
   }
 }
 
@@ -1169,7 +1150,7 @@ void stop(){
     stopMotors();
   }
 
-  
+
   bool transition = requestedManState != curManState;
   if (transition){
     curManState = requestedManState;
@@ -1191,11 +1172,13 @@ void manuelState(unsigned long ct){
   bool transitionStop = requestedState == ATTENTE;
   if (transitionStop){
     stopMotors();
+    firstTime = true;
     currentState = requestedState;
   }
 
   bool transitionPark = requestedState == GO_PARKING;
   if (transitionPark){
+    firstTime = true;
     currentState = requestedState;
   }
 }
@@ -1219,7 +1202,7 @@ void searchLineBackwardState(unsigned long ct){
     turn(ct, 360, true);
   }
 
-  
+
   encoderLeft.setTarPWM(-60);
   encoderRight.setTarPWM(60);
 
@@ -1242,7 +1225,7 @@ void goParkingState(unsigned long ct){
     firstTime = false;
     goStraight(direction, true);
   }
-  
+
   static bool once = true;
   static bool stop = false;
   if (distance <= threshold){
