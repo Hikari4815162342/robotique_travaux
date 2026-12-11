@@ -388,7 +388,7 @@ float getLedProgressionA(double distance) {
   return gap / distance;
 }
 
-void goStraight(short speed = 100, short firstRun = 0) {
+void goStraight(short firstRun = 0) {
   static double zAngleGoal = 0.0;
 
   static double previousError = 0.0;
@@ -400,9 +400,6 @@ void goStraight(short speed = 100, short firstRun = 0) {
     firstRun = 0;
 
     zAngleGoal = zAngle;
-
-    encoderLeft.setTarPWM(speed);
-    encoderRight.setTarPWM(-speed);
 
     return;
   }

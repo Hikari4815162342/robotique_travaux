@@ -20,7 +20,6 @@ enum State {
   MANUEL,
   TERMINE,
   SEARCH_LINE_BACKWARD,
-  PARK,
   GO_PARKING
 };
 
@@ -565,9 +564,6 @@ void stateManager(unsigned long ct){
     case GO_PARKING:
       goParkingState(ct);
       break;
-    case PARK:
-      parkState(ct);
-      break;
   }
 }
 
@@ -1043,24 +1039,6 @@ void stationnementState(unsigned long ct){
     firstTime = true;
     currentState = MANUEL;
   }
-}
-
-void parkState(unsigned long ct){
-  // static bool firstTime = true;
-  // int toGo = 25;
-  // double dist = toGo / CIRC_WHEEL * TICK_TOUR;
-  // if (firstTime){
-  //   firstTime = false;
-  //   encoderLeft.move(dist);
-  //   encoderRight.move(-dist);
-  // }
-
-  // bool transition = encoderLeft.isTarPosReached() && encoderRight.isTarPosReached();
-  // if (transition){
-
-  //   firstTime = true;
-  //   currentState = MANUEL;
-  // }
 }
 
 void manualStateManager(){
